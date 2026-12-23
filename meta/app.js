@@ -24,7 +24,7 @@ function getScore() {
 }
 function voiceOn() {
   const rate = S.wpm / nwpm;
-  return S.mode === "narrator" && S.sound && !voiceFailed && book && book.audio && tokens[0] && tokens[0].n && rate >= .5 && rate <= 2;
+  return S.mode === "narrator" && S.sound && !voiceFailed && book && voice.src && tokens[0] && tokens[0].n && rate >= .5 && rate <= 2;
 }
 reader.msFor = f => voiceOn() && !voice.paused && f.t1 != null
   ? Math.max(f.blank ? 0 : 90, (f.t1 - voice.currentTime) / voice.playbackRate * 1000) : f.ms;
@@ -144,16 +144,21 @@ async function openBook(id) {
   hint();
 }
 // loads chapter n (or the whole story), with a title plate at the start of each chapter
+// A narrated edition this device may load replaces the plain chapter with { src (scored), narration, audio }.
+const editions = store.get("owl.editions", {});   // book id -> base URL of its edition files
 async function loadChapter(n) {
-  let src = book.src;
+  let ch = book, base = BOOKS;
   if (book.chapters) {
     n = Math.max(1, Math.min(book.chapters.length, n));
-    try { src = (await (await fetch(`${BOOKS}lib/${book.id}/${n}.json`)).json()).src; } catch { return false; }
+    const ed = editions[book.id];
+    base = ed || `${BOOKS}lib/${book.id}/`;
+    try { ch = await (await fetch(`${base}${n}.json`)).json(); } catch { return false; }
   }
   chap = book.chapters ? n : 0;
-  tokens = loadTokens({ ...book, src }); nwpm = narratorWpm(book);
+  tokens = loadTokens({ src: ch.src, narration: ch.narration }); nwpm = narratorWpm({ narration: ch.narration });
   if (chap && tokens[0] && !tokens[0].scene) tokens[0].scene = { title: book.chapters[n - 1].title || `Chapter ${n}`, recap: "", n: 1, chapter: n };
-  voice.src = book.audio ? BOOKS + book.audio : ""; voiceFailed = false;
+  if (ch.audio) voice.src = base + ch.audio; else voice.removeAttribute("src");
+  voiceFailed = false;
   reader.load(tokens, opts(), nwpm);
   return true;
 }
@@ -203,7 +208,7 @@ function readerKey(e) {
 function speed(d) {
   S.wpm = Math.max(100, Math.min(900, S.wpm + d)); store.set("owl.settings", S);
   reader.setOpts(opts());
-  const quiet = S.mode === "narrator" && S.sound && book.audio && !voiceOn();
+  const quiet = S.mode === "narrator" && S.sound && voice.src && !voiceOn();
   toast(`${S.wpm} wpm${quiet ? " · voice rests at this speed" : ""}`);
 }
 let toastT;
