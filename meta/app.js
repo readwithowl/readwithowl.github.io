@@ -30,7 +30,7 @@ reader.msFor = f => voiceOn() && !voice.paused && f.t1 != null
   ? Math.max(f.blank ? 0 : 90, (f.t1 - voice.currentTime) / voice.playbackRate * 1000) : f.ms;
 
 // ---------- screens + Back ----------
-const SCREENS = ["home", "genre", "read", "settings", "unlock"];
+const SCREENS = ["home", "genre", "read", "settings", "unlock", "end"];
 function show(name, push) {
   for (const s of SCREENS) $(s).hidden = s !== name;
   if (push) history.pushState({ s: name, g: genre && genre.id }, "");
@@ -71,6 +71,7 @@ async function boot() {
     const month = new Date().getMonth() + 1;   // seasonal shelves (Christmas) show only in season, at the top
     lib.genres = lib.genres.filter(g => !g.season || g.season.includes(month)).sort((a, b) => !!b.season - !!a.season);
   } catch { lib = { genres: [], books: {} }; }
+  findNew();
   show("home");
   syncOwned();
 }
@@ -83,7 +84,8 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 function renderShelf() {
   const last = Object.entries(places).filter(([id, pl]) => lib.books[id] && pl.pct < 100).sort((a, b) => b[1].at - a[1].at)[0];
   const cont = last ? `<button class="row" data-nav data-book="${last[0]}"><b>Continue: ${esc(lib.books[last[0]].title)}</b><span>${last[1].pct}% read</span></button>` : "";
-  $("shelf").innerHTML = lib.genres.length ? cont + lib.genres.map(g =>
+  const fresh = newFor().length ? `<button class="row" data-nav data-genre="new"><b>New for you</b><span>${newFor().length} new, picked from what you asked for</span></button>` : "";
+  $("shelf").innerHTML = lib.genres.length ? fresh + cont + lib.genres.map(g =>
     `<button class="row" data-nav data-genre="${g.id}"><b>${esc(g.name)}</b><span>${g.books.length} ${g.books.length === 1 ? "story" : "stories"}</span></button>`).join("")
     : `<p class="help">The library couldn't load. Check your connection, then reopen OWL.</p>`;
   $("setSummary").textContent = `${MODES[S.mode]} · ${S.wpm} wpm`;
@@ -92,20 +94,31 @@ function renderShelf() {
 function renderGenre() {
   if (!genre) return show("home");
   $("genreName").textContent = genre.name;
-  $("books").innerHTML = genre.books.map(id => {
+  $("genreBlurb").textContent = genre.blurb || "";
+  const rowsFor = ids => ids.filter(id => lib.books[id]).map(id => {
     const b = lib.books[id], pl = places[id];
     const tags = [b.credit ? b.credit.replace(/^Narration: (.*?),.*/, "Read by $1") : b.narrator && "Narrator", b.cast && "Full cast",
       b.chapters && `${b.chapters} chapters`, mins(b.words), pl && pl.pct && `${pl.pct}% read`].filter(Boolean).join(" · ");
-    const row = `<button class="row" data-nav data-book="${id}"><b>${esc(b.title)}</b><span>${esc(b.author)} · ${tags}</span></button>`;
+    const row = `<button class="row" data-nav data-book="${id}"><b>${esc(b.title)}</b><span>${esc(b.author)} · ${tags}</span>${b.hook ? `<span class="hook">${esc(b.hook)}</span>` : ""}</button>`;
     if (!b.edition) return row;
     const ed = b.edition, own = editions[id] ? "Unlocked" : "Unlock";
     return row + `<button class="row" data-nav data-edition="${id}"><b>${esc(b.title)}: ${esc(ed.label)}</b><span>Read by ${esc(ed.by)} · ${own}</span></button>`;
   }).join("");
+  $("books").innerHTML = genre.sections
+    ? genre.sections.map(s => `<p class="sec">${esc(s.name)}</p>` + rowsFor(s.books)).join("")
+    : rowsFor(genre.books);
   focusFirst();
 }
 document.addEventListener("click", e => {
   const gn = e.target.closest("[data-genre]");
-  if (gn) { returnTo = `[data-genre="${gn.dataset.genre}"]`; genre = lib.genres.find(g => g.id === gn.dataset.genre); return show("genre", true); }
+  if (gn) {
+    returnTo = `[data-genre="${gn.dataset.genre}"]`;
+    if (gn.dataset.genre === "new") { genre = { id: "new", name: "New for you", blurb: "New books by authors you asked for, and like ones you enjoyed.", books: newFor() }; store.set("owl.newfor", []); }
+    else genre = lib.genres.find(g => g.id === gn.dataset.genre);
+    return show("genre", true);
+  }
+  const v = e.target.closest("[data-vote]"); if (v) return vote(v.dataset.vote);
+  const eg = e.target.closest("[data-endgo]"); if (eg) return eg.dataset.endgo === "again" ? (reader.seek(0), history.back(), setTimeout(hint, 50)) : history.go(-2);
   const b = e.target.closest("[data-book]"); if (b) { returnTo = `[data-book="${b.dataset.book}"]`; return openBook(b.dataset.book); }
   const ed = e.target.closest("[data-edition]"); if (ed) { returnTo = `[data-edition="${ed.dataset.edition}"]`; return editions[ed.dataset.edition] ? openBook(ed.dataset.edition) : startUnlock(ed.dataset.edition); }
   const g = e.target.closest("[data-go]"); if (g) { returnTo = `[data-go="${g.dataset.go}"]`; return show(g.dataset.go, true); }
@@ -175,6 +188,46 @@ async function pollUnlock(id) {
     if (d.status === "expired" || !r.ok) return startUnlock(id);   // codes last 10 minutes; get a fresh one
   } catch {}
   unlockTimer = setTimeout(() => pollUnlock(id), 3000);
+}
+
+// ---------- after the last word: "more by this author" / "more like this" ----------
+// The server gets only an anonymous tally (book + choice, nothing about you). What you asked for stays on this
+// device, and a later update that adds a matching book shows it under "New for you".
+// "J. Sheridan Le Fanu" -> "Le Fanu", "Frances E. W. Harper" -> "Harper", "Saki" -> "Saki"
+const surname = a => { const w = String(a || "").split(" "); const n = w.pop(); return w.length && /^(le|la|de|du|da|van|von|der)$/i.test(w[w.length - 1]) ? w.pop() + " " + n : n; };
+const wants = Object.assign({ authors: [], likes: [] }, store.get("owl.wants", {}));
+function showEnd() {
+  const b = lib.books[book.id] || book, last = surname(b.author);
+  $("endTitle").textContent = b.title;
+  $("endRows").innerHTML = [
+    `<button class="row" data-nav data-vote="author"><b>More by ${esc(last)}</b><span>Tell us you'd like more of this author</span></button>`,
+    `<button class="row" data-nav data-vote="like"><b>More like this</b><span>Tell us you'd like more stories like it</span></button>`,
+    `<button class="row" data-nav data-endgo="again"><b>Read it again</b><span>Start from the beginning</span></button>`,
+    `<button class="row" data-nav data-endgo="back"><b>Back to the shelf</b></button>`,
+  ].join("");
+  $("endNote").textContent = "";
+  show("end", true);
+}
+function vote(kind) {
+  const b = lib.books[book.id] || book;
+  if (kind === "author" && b.author && !wants.authors.includes(b.author)) wants.authors.push(b.author);
+  if (kind === "like" && !wants.likes.includes(book.id)) wants.likes.push(book.id);
+  store.set("owl.wants", wants);
+  fetch(`${API}/api/vote`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ book: book.id, kind }) }).catch(() => {});
+  $("endNote").textContent = "Thanks. When new books like that arrive, they'll show under New for you.";
+  document.querySelector(`[data-vote="${kind}"] span`).textContent = "Noted";
+}
+// books added since the last visit that match an author or a liked book's shelves (seasonal shelves don't count)
+const newFor = () => store.get("owl.newfor", []).filter(id => lib.books[id]);
+function findNew() {
+  const ids = Object.keys(lib.books), known = store.get("owl.known", null);
+  store.set("owl.known", ids);
+  if (!known) return;
+  const seen = new Set(known);
+  const shelvesOf = id => lib.genres.filter(g => !g.season && g.books.includes(id)).map(g => g.id);
+  const liked = new Set(wants.likes.flatMap(shelvesOf));
+  const match = ids.filter(id => !seen.has(id) && (wants.authors.includes(lib.books[id].author) || shelvesOf(id).some(s => liked.has(s))));
+  if (match.length) store.set("owl.newfor", [...new Set([...newFor(), ...match])]);
 }
 
 // ---------- settings ----------
@@ -356,6 +409,7 @@ reader.onFrame = (f, r) => {
 reader.onEnd = async () => {
   if (chap && chap < book.chapters.length && await gotoChapter(chap + 1, true)) return;
   savePlace(); voice.pause(); score && score.off();
+  setTimeout(() => { if (screen() === "read" && reader.pos() >= tokens.length) showEnd(); }, 2500);
 };
 // narrator timing on a book with no recording reads as Natural
 const modeName = () => S.mode === "narrator" && !(tokens[0] && tokens[0].n) ? MODES.natural : MODES[S.mode];

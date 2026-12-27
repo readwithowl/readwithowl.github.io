@@ -30,6 +30,8 @@ header p { margin: 1vmin 0 0; color: var(--dim); font-size: 3.6vmin; }
 .row b { font-weight: 600; }
 .row span { color: var(--dim); font-size: 3.4vmin; }
 .row .val { color: var(--eye); }
+.row .hook { color: var(--eye); font-style: italic; }
+.sec { margin: 2vmin 0 0; color: var(--dim); font-size: 3.2vmin; letter-spacing: .08em; text-transform: uppercase; }
 #rows .row { display: flex; justify-content: space-between; align-items: baseline; padding: 2.4vmin 4vmin; }
 #rows .row .val { font-size: 4vmin; }
 .row.quiet { margin-top: auto; }
