@@ -74,3 +74,8 @@ header p { margin: 1vmin 0 0; color: var(--dim); font-size: 3.6vmin; }
   #plate:not([hidden]) { animation: fade .5s ease; }
   @keyframes fade { from { opacity: 0; } }
 }
+
+/* unlock a paid edition: the code is the only big thing on screen */
+.unlock-how { margin: 4vmin 0 0; font-size: 4.2vmin; line-height: 1.4; }
+.unlock-how b { color: var(--eye); font-weight: 600; }
+.unlock-code { font: 600 20vmin/1 var(--serif); letter-spacing: .12em; text-align: center; margin: 4vmin 0; }

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unlock an Edition · OWL</title>
+<meta name="description" content="Unlock a narrated or scored OWL edition on your glasses.">
+<meta name="robots" content="noindex">
+<link rel="icon" href="img/owl.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+<style>
+  :root { --ink: #1a1a1a; --muted: #666; --eye: #b5651d; --bg: #fbfaf6; --line: #e2ded3; --bad: #a33; }
+  @media (prefers-color-scheme: dark) { :root { --ink: #eee; --muted: #9a9a9a; --eye: #ffb347; --bg: #111; --line: #2a2a2a; --bad: #f77; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, sans-serif; }
+  main { max-width: 520px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font: 600 2.2rem/1.1 Georgia, serif; margin: 0 0 8px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  a { color: var(--eye); }
+  .muted { color: var(--muted); font-size: .9rem; }
+  label { display: block; font-weight: 600; margin: 0 0 6px; }
+  #code { font: 600 2.2rem/1 Georgia, serif; letter-spacing: .4em; width: 100%; max-width: 240px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink); text-align: center; }
+  .items { margin: 24px 0 8px; display: grid; gap: 10px; }
+  .item { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; cursor: pointer; }
+  .item:hover, .item:focus-visible { border-color: var(--eye); outline: none; }
+  .item b { font-family: Georgia, serif; font-weight: 600; }
+  .price { color: var(--eye); white-space: nowrap; font-weight: 600; }
+  .msg { min-height: 1.6em; margin: 10px 0; }
+  .msg.bad { color: var(--bad); }
+  .done { border: 1px solid var(--line); border-radius: 12px; padding: 18px; }
+  details.restore { margin: 24px 0 8px; border-top: 1px solid var(--line); padding-top: 16px; }
+  details.restore summary { cursor: pointer; color: var(--eye); font-weight: 600; }
+  .field { display: block; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink); font: inherit; margin: 6px 0 10px; }
+  .btn { font: inherit; font-weight: 600; color: #fff; background: var(--eye); border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .hp { position: absolute; left: -9999px; }
+  .test { background: #fff3cd; color: #6b4e00; border-radius: 8px; padding: 6px 10px; font-size: .85rem; margin: 0 0 16px; }
+</style>
+</head>
+<body>
+<main>
+  <p class="muted"><a href="./">OWL</a> · One Word Literature</p>
+  <p class="test" id="test" hidden>Test mode: no real charges. Use card 4242 4242 4242 4242.</p>
+
+  <section id="paid" hidden>
+    <h1>Thank you.</h1>
+    <div class="done">
+      <p>Your edition is unlocking on your glasses now. Give it a few seconds, then start reading.</p>
+      <p class="muted">Stripe has emailed your receipt. That email address owns the purchase.</p>
+    </div>
+  </section>
+
+  <section id="buy">
+    <h1>Unlock an edition</h1>
+    <p class="sub">Open a narrated or scored edition on your glasses and they'll show a 4-digit code. Enter it here.</p>
+
+    <label for="code">Code from your glasses</label>
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="\d{4}" placeholder="0000">
+
+    <div class="items" id="items"><p class="muted">Loading editions…</p></div>
+    <p class="muted" id="passNote" hidden>The OWL Pass renews every year until you cancel. Cancel anytime; it stays active until the end of the year you paid for. <a href="https://billing.stripe.com/p/login/6oU5kDdij6H57aj9Rj0gw00">Manage or cancel your OWL Pass</a></p>
+    <p class="msg" id="msg" role="status"></p>
+
+    <details class="restore" id="restore">
+      <summary>Already bought it? Move it to these glasses</summary>
+      <p class="muted">Enter the email you paid with. We'll send a 6-digit code to confirm it's you.</p>
+      <label for="email">Email</label>
+      <input id="email" class="field" type="email" autocomplete="email">
+      <input id="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
+      <button class="btn" id="sendCode" type="button">Email me a code</button>
+      <div id="step2" hidden>
+        <label for="six" style="margin-top:14px">6-digit code from the email</label>
+        <input id="six" class="field" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+        <button class="btn" id="verify" type="button">Move my editions</button>
+      </div>
+      <p class="msg" id="rmsg" role="status"></p>
+    </details>
+
+    <p class="muted">Checkout is handled by Stripe. The free classics stay free; an edition adds the narration and score. Changed your mind? Full refund within 14 days: <a href="mailto:hoot@readwithowl.com">hoot@readwithowl.com</a>. <a href="https://billing.stripe.com/p/login/6oU5kDdij6H57aj9Rj0gw00">Manage or cancel your OWL Pass</a>. <a href="terms.html">Terms</a> · <a href="privacy.html">Privacy</a></p>
+  </section>
+</main>
+<script>
+if (top !== self) top.location = self.location;   // never inside someone else's frame (GitHub Pages can't send X-Frame-Options)
+const API = "https://owl-api.readwithowl.workers.dev";
+const TEST = false;   // live since 2026-12-27
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+if (TEST) $("test").hidden = false;
+
+if (q.get("paid")) { $("buy").hidden = true; $("paid").hidden = false; }
+const c = (q.get("code") || "").replace(/\D/g, "").slice(0, 4);
+if (c) $("code").value = c;
+$("code").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); say(""); });
+
+function say(t, bad) { $("msg").textContent = t; $("msg").className = "msg" + (bad ? " bad" : ""); }
+const money = (a, cur, per) => new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).format(a / 100) + (per ? " / " + per : "");
+
+async function load() {
+  try {
+    const r = await fetch(API + "/api/catalog");
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    $("items").replaceChildren(...d.items.map(it => {
+      const b = document.createElement("button");
+      b.className = "item"; b.type = "button";
+      const n = document.createElement("b"); n.textContent = it.name;
+      const p = document.createElement("span"); p.className = "price"; p.textContent = money(it.amount, it.currency, it.per);
+      b.append(n, p);
+      if (it.per) { const r = document.createElement("small"); r.className = "muted"; r.textContent = `Renews every ${it.per} at ${money(it.amount, it.currency)} until you cancel.`; n.append(document.createElement("br"), r); $("passNote").hidden = false; }
+      b.addEventListener("click", () => buy(it.id, b));
+      return b;
+    }));
+  } catch {
+    $("items").innerHTML = "";
+    say("Editions couldn't load. Check your connection and refresh.", true);
+  }
+}
+
+async function buy(item, btn) {
+  const code = $("code").value;
+  if (!/^\d{4}$/.test(code)) { say("Enter the 4-digit code from your glasses first.", true); $("code").focus(); return; }
+  document.querySelectorAll(".item").forEach(b => b.disabled = true);
+  say("Opening checkout…");
+  try {
+    const r = await fetch(API + "/api/checkout", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, item }) });
+    const d = await r.json();
+    if (!r.ok || !d.url) throw new Error(d.error || "Checkout couldn't open. Try again.");
+    location.href = d.url;
+  } catch (e) {
+    say(e.message || "Checkout couldn't open. Try again.", true);
+    document.querySelectorAll(".item").forEach(b => b.disabled = false);
+  }
+}
+if (!q.get("paid")) load();
+
+function rsay(t, bad) { $("rmsg").textContent = t; $("rmsg").className = "msg" + (bad ? " bad" : ""); }
+async function post(path, body) {
+  const r = await fetch(API + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || "Something went wrong. Try again.");
+  return d;
+}
+$("sendCode").addEventListener("click", async () => {
+  const code = $("code").value;
+  if (!/^\d{4}$/.test(code)) { rsay("Enter the 4-digit code from your glasses first.", true); $("code").focus(); return; }
+  $("sendCode").disabled = true; rsay("Sending…");
+  try {
+    await post("/api/restore/start", { email: $("email").value, code, website: $("website").value });
+    $("step2").hidden = false; $("six").focus();
+    rsay("If that email has editions, a code is on its way. Check your inbox (and spam).");
+  } catch (e) { rsay(e.message, true); }
+  $("sendCode").disabled = false;
+});
+$("six").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6); });
+$("verify").addEventListener("click", async () => {
+  $("verify").disabled = true; rsay("Checking…");
+  try {
+    await post("/api/restore/verify", { email: $("email").value, code: $("code").value, emailCode: $("six").value });
+    $("buy").hidden = true; $("paid").hidden = false;
+  } catch (e) { rsay(e.message, true); }
+  $("verify").disabled = false;
+});
+</script>
+</body>
+</html>

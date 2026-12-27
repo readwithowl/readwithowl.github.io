@@ -30,11 +30,12 @@ reader.msFor = f => voiceOn() && !voice.paused && f.t1 != null
   ? Math.max(f.blank ? 0 : 90, (f.t1 - voice.currentTime) / voice.playbackRate * 1000) : f.ms;
 
 // ---------- screens + Back ----------
-const SCREENS = ["home", "genre", "read", "settings"];
+const SCREENS = ["home", "genre", "read", "settings", "unlock"];
 function show(name, push) {
   for (const s of SCREENS) $(s).hidden = s !== name;
   if (push) history.pushState({ s: name, g: genre && genre.id }, "");
   if (name !== "read") leaveReader();
+  if (name !== "unlock") stopUnlock();
   if (name === "home") renderShelf();
   if (name === "genre") renderGenre();
   if (name === "settings") renderRows();
@@ -71,6 +72,7 @@ async function boot() {
     lib.genres = lib.genres.filter(g => !g.season || g.season.includes(month)).sort((a, b) => !!b.season - !!a.season);
   } catch { lib = { genres: [], books: {} }; }
   show("home");
+  syncOwned();
 }
 // reading time at your speed: "12 min", "3 h 20 min"
 function mins(words) {
@@ -94,7 +96,10 @@ function renderGenre() {
     const b = lib.books[id], pl = places[id];
     const tags = [b.credit ? b.credit.replace(/^Narration: (.*?),.*/, "Read by $1") : b.narrator && "Narrator", b.cast && "Full cast",
       b.chapters && `${b.chapters} chapters`, mins(b.words), pl && pl.pct && `${pl.pct}% read`].filter(Boolean).join(" · ");
-    return `<button class="row" data-nav data-book="${id}"><b>${esc(b.title)}</b><span>${esc(b.author)} · ${tags}</span></button>`;
+    const row = `<button class="row" data-nav data-book="${id}"><b>${esc(b.title)}</b><span>${esc(b.author)} · ${tags}</span></button>`;
+    if (!b.edition) return row;
+    const ed = b.edition, own = editions[id] ? "Unlocked" : "Unlock";
+    return row + `<button class="row" data-nav data-edition="${id}"><b>${esc(b.title)}: ${esc(ed.label)}</b><span>Read by ${esc(ed.by)} · ${own}</span></button>`;
   }).join("");
   focusFirst();
 }
@@ -102,9 +107,75 @@ document.addEventListener("click", e => {
   const gn = e.target.closest("[data-genre]");
   if (gn) { returnTo = `[data-genre="${gn.dataset.genre}"]`; genre = lib.genres.find(g => g.id === gn.dataset.genre); return show("genre", true); }
   const b = e.target.closest("[data-book]"); if (b) { returnTo = `[data-book="${b.dataset.book}"]`; return openBook(b.dataset.book); }
+  const ed = e.target.closest("[data-edition]"); if (ed) { returnTo = `[data-edition="${ed.dataset.edition}"]`; return editions[ed.dataset.edition] ? openBook(ed.dataset.edition) : startUnlock(ed.dataset.edition); }
   const g = e.target.closest("[data-go]"); if (g) { returnTo = `[data-go="${g.dataset.go}"]`; return show(g.dataset.go, true); }
   const c = e.target.closest("[data-cycle]"); if (c) return cycle(c.dataset.cycle, 1);
 });
+
+// ---------- paid editions: unlock with a code on the phone, then stream from the OWL server ----------
+// The device token is this device's secret; the server keeps only its hash. Prices and checkout live on the server.
+const API = "https://owl-api.readwithowl.workers.dev";
+const editions = store.get("owl.editions", {});   // book id -> base URL of its edition files
+const edBase = (token, edId) => `${API}/e/${token}/${edId}/`;
+function applyOwned(own) {
+  const token = store.get("owl.device", null);
+  for (const [id, b] of Object.entries(lib.books)) {
+    if (!b.edition) continue;
+    if (token && (own.pass || own.items.includes(b.edition.id))) editions[id] = edBase(token, b.edition.id);
+    else delete editions[id];
+  }
+  store.set("owl.editions", editions);
+}
+// on open: refresh what this device owns (picks up refunds and Pass changes); offline keeps the last answer
+async function syncOwned() {
+  const token = store.get("owl.device", null);
+  if (!token) return;
+  try {
+    const r = await fetch(`${API}/api/me?token=${encodeURIComponent(token)}`);
+    if (r.ok) { applyOwned(await r.json()); if (screen() === "genre") renderGenre(); }
+  } catch {}
+}
+let unlockFor = null, unlockTimer = null, unlockCode = null;
+function stopUnlock() { clearTimeout(unlockTimer); unlockTimer = null; unlockFor = null; unlockCode = null; }
+async function startUnlock(id) {
+  const b = lib.books[id];
+  unlockFor = id;
+  $("uTitle").textContent = b.title; $("uBy").textContent = `${b.edition.label} · read by ${b.edition.by}`;
+  $("uCode").textContent = "····"; $("uStat").textContent = "Getting a code…";
+  if (screen() !== "unlock") show("unlock", true);
+  try {
+    const r = await fetch(`${API}/api/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: store.get("owl.device", null), kind: "meta" }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error);
+    if (d.token) store.set("owl.device", d.token);
+    if (unlockFor !== id) return;
+    unlockCode = d.code;
+    $("uCode").textContent = d.code;
+    $("uStat").textContent = "Waiting for payment. This unlocks on its own once you've paid.";
+    unlockTimer = setTimeout(() => pollUnlock(id), 3000);
+  } catch {
+    if (unlockFor !== id) return;
+    $("uStat").textContent = "Can't reach OWL right now. Trying again…";
+    unlockTimer = setTimeout(() => startUnlock(id), 5000);
+  }
+}
+async function pollUnlock(id) {
+  if (unlockFor !== id) return;
+  try {
+    const r = await fetch(`${API}/api/pair/${unlockCode}?token=${encodeURIComponent(store.get("owl.device", null))}`);
+    const d = await r.json();
+    if (unlockFor !== id) return;
+    if (d.status === "paid") {
+      applyOwned(d);
+      $("uStat").textContent = "Unlocked. Opening…";
+      stopUnlock();
+      history.replaceState({ s: "genre", g: genre && genre.id }, "");
+      return openBook(id);
+    }
+    if (d.status === "expired" || !r.ok) return startUnlock(id);   // codes last 10 minutes; get a fresh one
+  } catch {}
+  unlockTimer = setTimeout(() => pollUnlock(id), 3000);
+}
 
 // ---------- settings ----------
 const ROWS = {
@@ -145,7 +216,6 @@ async function openBook(id) {
 }
 // loads chapter n (or the whole story), with a title plate at the start of each chapter
 // A narrated edition this device may load replaces the plain chapter with { src (scored), narration, audio }.
-const editions = store.get("owl.editions", {});   // book id -> base URL of its edition files
 async function loadChapter(n) {
   let ch = book, base = BOOKS;
   if (book.chapters) {
