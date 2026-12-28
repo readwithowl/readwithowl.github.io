@@ -1,5 +1,6 @@
 // OWL for Meta Ray-Ban Display. D-pad + pinch (arrow keys + Enter on desktop), system Back = history.
 import { loadTokens, narratorWpm, Player, pivot, stateAt, intros, sceneAt, bounds } from "../core/engine.js";
+import { canSpeak, attachSpeech } from "../core/speak.js";
 
 const $ = id => document.getElementById(id);
 const BOOKS = "../books/";
@@ -9,7 +10,8 @@ const store = {
 };
 const S = Object.assign({ wpm: 300, chunk: 1, mode: "narrator", sound: true, walk: true }, store.get("owl.settings", {}));
 const places = store.get("owl.places", {});
-const MODES = { narrator: "Narrator", dramatic: "Dramatic", natural: "Natural" };
+const MODES = { narrator: "Narrator", dramatic: "Dramatic", natural: "Natural", ...(canSpeak() ? { listen: "Listen" } : {}) };   // Listen: the phone's voice reads any book
+if (!MODES[S.mode]) S.mode = "narrator";   // e.g. Listen saved on a device without a voice
 
 let lib = { genres: [], books: {} }, genre = null, book = null, chap = 0, tokens = [], nwpm = 175, lastAt = 0, savedAt = 0, fresh = true, jumped = false;
 const reader = new Player(), intro = new Player();
@@ -28,6 +30,8 @@ function voiceOn() {
 }
 reader.msFor = f => voiceOn() && !voice.paused && f.t1 != null
   ? Math.max(f.blank ? 0 : 90, (f.t1 - voice.currentTime) / voice.playbackRate * 1000) : f.ms;
+attachSpeech(reader, { active: () => S.mode === "listen", rate: () => S.wpm / 180,
+  onFail: () => toast("This phone's voice isn't available here, so reading carries on silently.") });
 
 // ---------- screens + Back ----------
 const SCREENS = ["home", "genre", "read", "settings", "unlock", "end"];
@@ -157,7 +161,7 @@ async function startUnlock(id) {
   $("uCode").textContent = "····"; $("uStat").textContent = "Getting a code…";
   if (screen() !== "unlock") show("unlock", true);
   try {
-    const r = await fetch(`${API}/api/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: store.get("owl.device", null), kind: "meta" }) });
+    const r = await fetch(`${API}/api/pair`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token: store.get("owl.device", null), kind: "meta", item: id }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
     if (d.token) store.set("owl.device", d.token);
@@ -280,7 +284,7 @@ async function loadChapter(n) {
   chap = book.chapters ? n : 0;
   tokens = loadTokens({ src: ch.src, narration: ch.narration }); nwpm = narratorWpm({ narration: ch.narration });
   if (chap && tokens[0] && !tokens[0].scene) tokens[0].scene = { title: book.chapters[n - 1].title || `Chapter ${n}`, recap: "", n: 1, chapter: n };
-  if (ch.audio) voice.src = base + ch.audio; else voice.removeAttribute("src");
+  if (ch.audio) voice.src = /^https:/.test(ch.audio) ? ch.audio : base + ch.audio; else voice.removeAttribute("src");   // free narration streams from owl-api
   voiceFailed = false;
   reader.load(tokens, opts(), nwpm);
   return true;

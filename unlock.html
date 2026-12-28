@@ -33,6 +33,7 @@
   .field { display: block; width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; color: var(--ink); font: inherit; margin: 6px 0 10px; }
   .btn { font: inherit; font-weight: 600; color: #fff; background: var(--eye); border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; }
   .btn:disabled { opacity: .6; cursor: default; }
+  details.more summary { cursor: pointer; color: var(--muted); }
   .hp { position: absolute; left: -9999px; }
   .test { background: #fff3cd; color: #6b4e00; border-radius: 8px; padding: 6px 10px; font-size: .85rem; margin: 0 0 16px; }
 </style>
@@ -57,7 +58,9 @@
     <label for="code">Code from your glasses</label>
     <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="4" pattern="\d{4}" placeholder="0000">
 
+    <p class="muted" id="wantNote" hidden></p>
     <div class="items" id="items"><p class="muted">Loading editions…</p></div>
+    <details class="more" id="more" hidden><summary>Other editions</summary><div class="items" id="moreItems"></div></details>
     <p class="muted" id="passNote" hidden>The OWL Pass renews every year until you cancel. Cancel anytime; it stays active until the end of the year you paid for. <a href="https://billing.stripe.com/p/login/6oU5kDdij6H57aj9Rj0gw00">Manage or cancel your OWL Pass</a></p>
     <p class="msg" id="msg" role="status"></p>
 
@@ -90,26 +93,35 @@ if (TEST) $("test").hidden = false;
 if (q.get("paid")) { $("buy").hidden = true; $("paid").hidden = false; }
 const c = (q.get("code") || "").replace(/\D/g, "").slice(0, 4);
 if (c) $("code").value = c;
-$("code").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); say(""); });
+$("code").addEventListener("input", e => { e.target.value = e.target.value.replace(/\D/g, "").slice(0, 4); say(""); if (e.target.value.length === 4) load(); });
 
 function say(t, bad) { $("msg").textContent = t; $("msg").className = "msg" + (bad ? " bad" : ""); }
 const money = (a, cur, per) => new Intl.NumberFormat(undefined, { style: "currency", currency: cur }).format(a / 100) + (per ? " / " + per : "");
 
+// The edition the glasses asked for comes first, then the Pass; the rest fold under "Other editions".
+function itemButton(it) {
+  const b = document.createElement("button");
+  b.className = "item"; b.type = "button";
+  const n = document.createElement("b"); n.textContent = it.name;
+  const p = document.createElement("span"); p.className = "price"; p.textContent = money(it.amount, it.currency, it.per);
+  b.append(n, p);
+  if (it.per) { const r = document.createElement("small"); r.className = "muted"; r.textContent = `Every narrated edition. Renews every ${it.per} at ${money(it.amount, it.currency)} until you cancel.`; n.append(document.createElement("br"), r); $("passNote").hidden = false; }
+  b.addEventListener("click", () => buy(it.id, b));
+  return b;
+}
 async function load() {
   try {
-    const r = await fetch(API + "/api/catalog");
+    const code = $("code").value;
+    const r = await fetch(API + "/api/catalog" + (/^\d{4}$/.test(code) ? "?code=" + code : ""));
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
-    $("items").replaceChildren(...d.items.map(it => {
-      const b = document.createElement("button");
-      b.className = "item"; b.type = "button";
-      const n = document.createElement("b"); n.textContent = it.name;
-      const p = document.createElement("span"); p.className = "price"; p.textContent = money(it.amount, it.currency, it.per);
-      b.append(n, p);
-      if (it.per) { const r = document.createElement("small"); r.className = "muted"; r.textContent = `Renews every ${it.per} at ${money(it.amount, it.currency)} until you cancel.`; n.append(document.createElement("br"), r); $("passNote").hidden = false; }
-      b.addEventListener("click", () => buy(it.id, b));
-      return b;
-    }));
+    const want = d.items.find(it => it.id === d.want), pass = d.items.find(it => it.id === "pass");
+    const top = d.want ? [want, pass].filter(Boolean) : d.items;
+    const rest = d.want ? d.items.filter(it => !top.includes(it)) : [];
+    $("items").replaceChildren(...top.map(itemButton));
+    $("moreItems").replaceChildren(...rest.map(itemButton)); $("more").hidden = !rest.length;
+    $("wantNote").hidden = !(d.want && !d.wantSold);
+    if (d.want && !d.wantSold) $("wantNote").textContent = `${d.wantName} comes with the OWL Pass.`;
   } catch {
     $("items").innerHTML = "";
     say("Editions couldn't load. Check your connection and refresh.", true);
